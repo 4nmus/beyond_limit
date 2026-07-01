@@ -1,98 +1,334 @@
-import * as Device from 'expo-device';
-import { Platform, StyleSheet } from 'react-native';
+import { type Href, router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AnimatedIcon } from '@/components/animated-icon';
-import { HintRow } from '@/components/hint-row';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { WebBadge } from '@/components/web-badge';
-import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
-
-function getDevMenuHint() {
-  if (Platform.OS === 'web') {
-    return <ThemedText type="small">use browser devtools</ThemedText>;
-  }
-  if (Device.isDevice) {
-    return (
-      <ThemedText type="small">
-        shake device or press <ThemedText type="code">m</ThemedText> in terminal
-      </ThemedText>
-    );
-  }
-  const shortcut = Platform.OS === 'android' ? 'cmd+m (or ctrl+m)' : 'cmd+d';
-  return (
-    <ThemedText type="small">
-      press <ThemedText type="code">{shortcut}</ThemedText>
-    </ThemedText>
-  );
-}
+import { WorkoutCard } from '@/components/workout-card';
+import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { workoutTemplates } from '@/data/workoutTemplates';
+import { getUserProfile } from '@/storage/userProfileStorage';
+import { getWorkoutHistory } from '@/storage/workoutHistoryStorage';
+import { CompletedWorkoutSession } from '@/types/history';
+import { UserProfile } from '@/types/userProfile';
+import { formatDateTime, formatDuration, formatNumber } from '@/utils/formatters';
+import { goalLabels } from '@/utils/profileLabels';
+import { getTemplateRecommendationLabels, recommendWorkout } from '@/utils/recommendWorkout';
+import { calculateWorkoutStats } from '@/utils/stats';
 
 export default function HomeScreen() {
+  const [history, setHistory] = useState<CompletedWorkoutSession[]>([]);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const stats = calculateWorkoutStats(history);
+  const recentWorkout = history[0];
+  const recommendation = recommendWorkout({ history, profile, templates: workoutTemplates });
+  const weeklyGoal = profile?.preferredWorkoutDaysPerWeek ?? 3;
+  const weeklyProgress = Math.min(stats.workoutsThisWeek, weeklyGoal);
+
+  useFocusEffect(
+    useCallback(() => {
+      Promise.all([getWorkoutHistory(), getUserProfile()]).then(([nextHistory, nextProfile]) => {
+        setHistory(nextHistory);
+        setProfile(nextProfile);
+      });
+    }, []),
+  );
+
   return (
-    <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <ThemedView style={styles.heroSection}>
-          <AnimatedIcon />
-          <ThemedText type="title" style={styles.title}>
-            Welcome to&nbsp;Expo
-          </ThemedText>
-        </ThemedView>
+    <ThemedView style={styles.screen}>
+      <SafeAreaView edges={['bottom']} style={styles.safeArea}>
+        <ScrollView contentContainerStyle={styles.scrollContent}>
+          <View style={styles.content}>
+            <View style={styles.header}>
+              <ThemedText type="title" style={styles.title}>
+                {profile?.displayName ? `Hi, ${profile.displayName}` : 'Beyond Limit'}
+              </ThemedText>
+              <ThemedText themeColor="textSecondary">
+                {profile
+                  ? `${goalLabels[profile.primaryGoal]} with ${profile.preferredWorkoutDurationMinutes}-minute sessions.`
+                  : 'Plan, track, and review bodyweight workouts locally on this device.'}
+              </ThemedText>
+            </View>
 
-        <ThemedText type="code" style={styles.code}>
-          get started
-        </ThemedText>
+            <View style={styles.section}>
+              <ThemedText type="smallBold" style={styles.sectionTitle}>
+                Today
+              </ThemedText>
+              <ThemedView type="backgroundElement" style={styles.dashboardCard}>
+                <View style={styles.dashboardHeader}>
+                  <View style={styles.dashboardTitle}>
+                    <ThemedText type="smallBold">
+                      {recommendation.title}
+                    </ThemedText>
+                    <ThemedText type="small" themeColor="textSecondary">
+                      {recentWorkout ? recommendation.reason : 'Start your first workout.'}
+                    </ThemedText>
+                    <ThemedText type="smallBold" style={styles.sourceLabel}>
+                      {recommendation.sourceLabel}
+                    </ThemedText>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Start ${recommendation.title}`}
+                    onPress={() =>
+                      recommendation.templateId
+                        ? router.push({
+                            pathname: '/workout/[templateId]',
+                            params: { templateId: recommendation.templateId },
+                          })
+                        : router.push('/builder' as Href)
+                    }
+                    style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}>
+                    <ThemedText type="smallBold" style={styles.primaryButtonText}>
+                      Start
+                    </ThemedText>
+                  </Pressable>
+                </View>
 
-        <ThemedView type="backgroundElement" style={styles.stepContainer}>
-          <HintRow
-            title="Try editing"
-            hint={<ThemedText type="code">src/app/index.tsx</ThemedText>}
-          />
-          <HintRow title="Dev tools" hint={getDevMenuHint()} />
-          <HintRow
-            title="Fresh start"
-            hint={<ThemedText type="code">npm run reset-project</ThemedText>}
-          />
-        </ThemedView>
+                <View style={styles.metricGrid}>
+                  <DashboardMetric label="Workouts" value={formatNumber(stats.totalWorkouts)} />
+                  <DashboardMetric label="Sets" value={formatNumber(stats.totalSets)} />
+                  <DashboardMetric label="Reps" value={formatNumber(stats.totalReps)} />
+                  <DashboardMetric label="Weekly goal" value={`${weeklyProgress}/${weeklyGoal}`} />
+                </View>
+                <ThemedText type="small" themeColor="textSecondary">
+                  Goal: {weeklyGoal} workouts/week.{' '}
+                  {history.length > 0
+                    ? `${weeklyProgress} completed this week.`
+                    : 'Complete a workout to start tracking your week.'}
+                </ThemedText>
+              </ThemedView>
+            </View>
 
-        {Platform.OS === 'web' && <WebBadge />}
+            <View style={styles.section}>
+              <ThemedText type="smallBold" style={styles.sectionTitle}>
+                Recent workout
+              </ThemedText>
+              {recentWorkout ? (
+                <ThemedView type="backgroundElement" style={styles.recentCard}>
+                  <View style={styles.recentHeader}>
+                    <View style={styles.dashboardTitle}>
+                      <ThemedText type="smallBold">{recentWorkout.workoutName}</ThemedText>
+                      <ThemedText type="small" themeColor="textSecondary">
+                        {formatDateTime(recentWorkout.completedAt)}
+                      </ThemedText>
+                    </View>
+                    <ThemedText type="smallBold">{recentWorkout.completionPercent}%</ThemedText>
+                  </View>
+                  <View style={styles.metricGrid}>
+                    <DashboardMetric
+                      label="Duration"
+                      value={formatDuration(recentWorkout.durationSeconds)}
+                    />
+                    <DashboardMetric
+                      label="Sets"
+                      value={`${recentWorkout.totalCompletedSets}/${recentWorkout.totalPlannedSets}`}
+                    />
+                    <DashboardMetric
+                      label="Reps"
+                      value={formatNumber(recentWorkout.totalCompletedReps)}
+                    />
+                  </View>
+                </ThemedView>
+              ) : (
+                <ThemedView type="backgroundElement" style={styles.emptyCard}>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    No completed workouts yet. Start your first workout or build a custom one.
+                  </ThemedText>
+                  <View style={styles.emptyActions}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Start your first workout"
+                      onPress={() =>
+                        router.push({
+                          pathname: '/workout/[templateId]',
+                          params: { templateId: workoutTemplates[0]?.id ?? 'core' },
+                        })
+                      }
+                      style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}>
+                      <ThemedText type="smallBold">Start your first workout</ThemedText>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Build a custom workout"
+                      onPress={() => router.push('/builder' as Href)}
+                      style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}>
+                      <ThemedText type="smallBold">Build a custom workout</ThemedText>
+                    </Pressable>
+                  </View>
+                </ThemedView>
+              )}
+            </View>
+
+            <View style={styles.section}>
+              <View style={styles.sectionHeader}>
+                <ThemedText type="smallBold" style={styles.sectionTitle}>
+                  Workout templates
+                </ThemedText>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Create workout"
+                  onPress={() => router.push('/builder' as Href)}
+                  style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}>
+                  <ThemedText type="smallBold" style={styles.addButtonText}>
+                    Create Workout
+                  </ThemedText>
+                </Pressable>
+              </View>
+              {workoutTemplates.map((template) => (
+                <WorkoutCard
+                  key={template.id}
+                  labels={getTemplateRecommendationLabels(template, profile)}
+                  template={template}
+                  onCustomize={() =>
+                    router.push({
+                      pathname: '/builder',
+                      params: { templateId: template.id },
+                    })
+                  }
+                  onStart={() =>
+                    router.push({
+                      pathname: '/workout/[templateId]',
+                      params: { templateId: template.id },
+                    })
+                  }
+                />
+              ))}
+            </View>
+          </View>
+        </ScrollView>
       </SafeAreaView>
     </ThemedView>
   );
 }
 
+function DashboardMetric({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.metric}>
+      <ThemedText type="small" themeColor="textSecondary">
+        {label}
+      </ThemedText>
+      <ThemedText type="smallBold">{value}</ThemedText>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  container: {
+  screen: {
     flex: 1,
-    justifyContent: 'center',
-    flexDirection: 'row',
   },
   safeArea: {
     flex: 1,
-    paddingHorizontal: Spacing.four,
-    alignItems: 'center',
-    gap: Spacing.three,
-    paddingBottom: BottomTabInset + Spacing.three,
-    maxWidth: MaxContentWidth,
   },
-  heroSection: {
+  scrollContent: {
+    flexGrow: 1,
     alignItems: 'center',
-    justifyContent: 'center',
-    flex: 1,
-    paddingHorizontal: Spacing.four,
-    gap: Spacing.four,
+    padding: Spacing.three,
+    paddingTop: Spacing.four,
+  },
+  content: {
+    width: '100%',
+    maxWidth: MaxContentWidth,
+    gap: Spacing.five,
+  },
+  header: {
+    gap: Spacing.two,
   },
   title: {
-    textAlign: 'center',
+    fontSize: 40,
+    lineHeight: 44,
   },
-  code: {
+  section: {
+    gap: Spacing.three,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.three,
+  },
+  sectionTitle: {
     textTransform: 'uppercase',
   },
-  stepContainer: {
+  dashboardCard: {
+    borderRadius: 8,
+    padding: Spacing.three,
     gap: Spacing.three,
-    alignSelf: 'stretch',
+  },
+  dashboardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.three,
+  },
+  dashboardTitle: {
+    flex: 1,
+    gap: Spacing.one,
+  },
+  primaryButton: {
+    minHeight: 48,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#1D4ED8',
     paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.four,
-    borderRadius: Spacing.four,
+  },
+  primaryButtonText: {
+    color: '#FFFFFF',
+  },
+  sourceLabel: {
+    color: '#3C87F7',
+  },
+  metricGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
+  },
+  metric: {
+    minWidth: '30%',
+    flex: 1,
+    gap: Spacing.one,
+  },
+  recentCard: {
+    borderRadius: 8,
+    padding: Spacing.three,
+    gap: Spacing.three,
+  },
+  recentHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: Spacing.three,
+  },
+  emptyCard: {
+    borderRadius: 8,
+    padding: Spacing.three,
+    gap: Spacing.three,
+  },
+  emptyActions: {
+    gap: Spacing.two,
+  },
+  addButton: {
+    minHeight: 44,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#1D4ED8',
+    paddingHorizontal: Spacing.three,
+  },
+  addButtonText: {
+    color: '#FFFFFF',
+  },
+  secondaryButton: {
+    minHeight: 44,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#9CA3AF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.three,
+  },
+  pressed: {
+    opacity: 0.76,
   },
 });
