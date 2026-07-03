@@ -105,6 +105,19 @@ Important files/directories:
 
 Add newest changes at the top.
 
+### Achievements and milestones
+
+* Added achievement types at `src/types/achievements.ts`.
+* Added first achievement definitions at `src/data/achievements.ts` for consistency, workout volume, strength/logging, personal records, and exploration. Program achievements are intentionally not defined yet because there is no program system.
+* Added local achievement unlock storage at `src/storage/achievementStorage.ts` using key `beyond-limit.achievements.v1`; invalid or missing storage is handled safely and unlocks are keyed by stable achievement IDs.
+* Added deterministic achievement calculation utilities at `src/utils/achievements.ts` for progress calculation, unlock merging, recent unlock detection, next milestone, and summary data.
+* Added full achievements screen at `src/app/achievements.tsx` and route registration in `src/app/_layout.tsx`.
+* Integrated unlock moments into `src/app/summary.tsx`; completed workouts recalculate achievements from saved workout history and show a compact dark unlock card when enabled.
+* Integrated a restrained next milestone card into the dashboard at `src/app/index.tsx`.
+* Integrated a compact achievements summary into `src/app/statistics.tsx`.
+* Added persisted `showAchievementCelebrations` app setting in `src/types/settings.ts`, `src/storage/appSettingsStorage.ts`, and `src/app/settings.tsx`.
+* Known limitations: exercise-detail exploration is not counted yet because no exercise-detail interaction counter existed before this change; custom builder achievement unlocks when a real custom workout is completed and saved.
+
 ### Focused UX polish and mobile consistency pass
 
 * Updated home dashboard in `src/app/index.tsx` so the Today card has one clear `Start` CTA, reduced duplicated quick navigation, made weekly goal metrics easier to scan, and added actionable no-history buttons for `Start your first workout` and `Build a custom workout`.

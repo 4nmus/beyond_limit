@@ -42,6 +42,7 @@ export default function TabLayout() {
         <Stack.Screen name="explore" options={{ title: 'Exercise Library' }} />
         <Stack.Screen name="history" options={{ title: 'History' }} />
         <Stack.Screen name="statistics" options={{ title: 'Statistics' }} />
+        <Stack.Screen name="achievements" options={{ title: 'Achievements' }} />
         <Stack.Screen name="settings" options={{ title: 'Settings' }} />
         <Stack.Screen name="workout/[templateId]" options={{ title: 'Active Workout' }} />
         <Stack.Screen name="summary" options={{ title: 'Workout Summary', headerBackVisible: false }} />

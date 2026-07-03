@@ -469,6 +469,12 @@ export default function SettingsScreen() {
                 onValueChange={(value) => updateApp({ showCompletionCelebration: value })}
                 value={settings.app.showCompletionCelebration}
               />
+              <SwitchRow
+                description="Show a compact card when achievements unlock."
+                label="Achievement celebrations"
+                onValueChange={(value) => updateApp({ showAchievementCelebrations: value })}
+                value={settings.app.showAchievementCelebrations}
+              />
               <InfoRow label="App" value="Beyond Limit" />
               <InfoRow label="Version" value="MVP" />
               <InfoRow label="Data mode" value="Local-only" />

@@ -31,6 +31,7 @@ export const defaultAppSettings: AppSettings = {
     showWorkoutTips: true,
     showCompletionCelebration: true,
     showExerciseAnimations: true,
+    showAchievementCelebrations: true,
     enableWeightTracking: true,
     enableRpeTracking: true,
     showProgressiveOverloadSuggestions: true,
@@ -138,6 +139,7 @@ function normalizeAppSettings(value: unknown): AppSettings {
       showWorkoutTips: readBoolean(settings.app?.showWorkoutTips, true),
       showCompletionCelebration: readBoolean(settings.app?.showCompletionCelebration, true),
       showExerciseAnimations: readBoolean(settings.app?.showExerciseAnimations, true),
+      showAchievementCelebrations: readBoolean(settings.app?.showAchievementCelebrations, true),
       enableWeightTracking: readBoolean(settings.app?.enableWeightTracking, true),
       enableRpeTracking: readBoolean(settings.app?.enableRpeTracking, true),
       showProgressiveOverloadSuggestions: readBoolean(

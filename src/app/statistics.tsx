@@ -1,4 +1,4 @@
-import { useFocusEffect } from 'expo-router';
+import { type Href, router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -8,10 +8,17 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAppSettings } from '@/hooks/use-app-settings';
+import { getStoredAchievementUnlocks, saveAchievementUnlocks } from '@/storage/achievementStorage';
 import { getUserProfile } from '@/storage/userProfileStorage';
 import { getWorkoutHistory } from '@/storage/workoutHistoryStorage';
+import { AchievementSummary } from '@/types/achievements';
 import { CompletedWorkoutSession } from '@/types/history';
 import { UserProfile } from '@/types/userProfile';
+import {
+  calculateAchievementProgress,
+  getAchievementSummary,
+  mergeUnlockedAchievements,
+} from '@/utils/achievements';
 import { formatDuration, formatNumber, formatShortDate } from '@/utils/formatters';
 import { calculateWorkoutStats, getWorkoutNames } from '@/utils/stats';
 
@@ -24,26 +31,70 @@ export default function StatisticsScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [selectedMetric, setSelectedMetric] = useState<ChartMetric>('reps');
   const [selectedWorkoutName, setSelectedWorkoutName] = useState<string | null>(null);
+  const [achievementSummary, setAchievementSummary] = useState<AchievementSummary>({
+    total: 0,
+    unlocked: 0,
+  });
 
   useEffect(() => {
     async function loadHistory() {
-      const [nextHistory, nextProfile] = await Promise.all([getWorkoutHistory(), getUserProfile()]);
+      const [nextHistory, nextProfile, storedUnlocks] = await Promise.all([
+        getWorkoutHistory(),
+        getUserProfile(),
+        getStoredAchievementUnlocks(),
+      ]);
+      const calculatedAchievements = calculateAchievementProgress({
+        history: nextHistory,
+        previousUnlocks: storedUnlocks,
+        profile: nextProfile,
+        settings,
+      });
+      const mergedUnlocks = mergeUnlockedAchievements(storedUnlocks, calculatedAchievements);
+      const mergedAchievements = calculateAchievementProgress({
+        history: nextHistory,
+        previousUnlocks: mergedUnlocks,
+        profile: nextProfile,
+        settings,
+      });
+
+      await saveAchievementUnlocks(mergedUnlocks);
+
       setHistory(nextHistory);
       setProfile(nextProfile);
+      setAchievementSummary(getAchievementSummary(mergedAchievements));
       setIsLoading(false);
     }
 
     loadHistory();
-  }, []);
+  }, [settings]);
 
   useFocusEffect(
     useCallback(() => {
       reloadSettings();
-      Promise.all([getWorkoutHistory(), getUserProfile()]).then(([nextHistory, nextProfile]) => {
-        setHistory(nextHistory);
-        setProfile(nextProfile);
-      });
-    }, [reloadSettings]),
+      Promise.all([getWorkoutHistory(), getUserProfile(), getStoredAchievementUnlocks()]).then(
+        async ([nextHistory, nextProfile, storedUnlocks]) => {
+          const calculatedAchievements = calculateAchievementProgress({
+            history: nextHistory,
+            previousUnlocks: storedUnlocks,
+            profile: nextProfile,
+            settings,
+          });
+          const mergedUnlocks = mergeUnlockedAchievements(storedUnlocks, calculatedAchievements);
+          const mergedAchievements = calculateAchievementProgress({
+            history: nextHistory,
+            previousUnlocks: mergedUnlocks,
+            profile: nextProfile,
+            settings,
+          });
+
+          await saveAchievementUnlocks(mergedUnlocks);
+
+          setHistory(nextHistory);
+          setProfile(nextProfile);
+          setAchievementSummary(getAchievementSummary(mergedAchievements));
+        },
+      );
+    }, [reloadSettings, settings]),
   );
 
   useEffect(() => {
@@ -114,6 +165,7 @@ export default function StatisticsScreen() {
             ) : history.length === 0 ? (
               <>
                 <WeeklyAdherenceCard weeklyGoal={weeklyGoal} weeklyProgress={0} />
+                <AchievementsSummaryCard summary={achievementSummary} />
                 <ThemedView type="backgroundElement" style={styles.emptyCard}>
                   <ThemedText themeColor="textSecondary">
                     Complete at least two workouts to unlock progress charts.
@@ -123,6 +175,7 @@ export default function StatisticsScreen() {
             ) : (
               <>
                 <WeeklyAdherenceCard weeklyGoal={weeklyGoal} weeklyProgress={weeklyProgress} />
+                <AchievementsSummaryCard summary={achievementSummary} />
                 <View style={styles.summaryGrid}>
                   <StatCard label="Workouts this week" value={formatNumber(stats.workoutsThisWeek)} />
                   <StatCard
@@ -228,6 +281,34 @@ export default function StatisticsScreen() {
           </View>
         </ScrollView>
       </SafeAreaView>
+    </ThemedView>
+  );
+}
+
+function AchievementsSummaryCard({ summary }: { summary: AchievementSummary }) {
+  return (
+    <ThemedView type="backgroundElement" style={styles.noteCard}>
+      <View style={styles.achievementSummaryHeader}>
+        <View style={styles.achievementSummaryText}>
+          <ThemedText type="smallBold">Achievements</ThemedText>
+          <ThemedText type="small" themeColor="textSecondary">
+            {summary.unlocked}/{summary.total} unlocked
+            {summary.recentAchievement ? ` - Recent: ${summary.recentAchievement.title}` : ''}
+          </ThemedText>
+          {summary.nextAchievement ? (
+            <ThemedText type="small" themeColor="textSecondary">
+              Next: {summary.nextAchievement.title}
+            </ThemedText>
+          ) : null}
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="View achievements"
+          onPress={() => router.push('/achievements' as Href)}
+          style={({ pressed }) => [styles.metricButton, pressed && styles.pressed]}>
+          <ThemedText type="smallBold">View</ThemedText>
+        </Pressable>
+      </View>
     </ThemedView>
   );
 }
@@ -354,6 +435,16 @@ const styles = StyleSheet.create({
   noteCard: {
     borderRadius: 8,
     padding: Spacing.three,
+    gap: Spacing.one,
+  },
+  achievementSummaryHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.three,
+  },
+  achievementSummaryText: {
+    flex: 1,
     gap: Spacing.one,
   },
   section: {

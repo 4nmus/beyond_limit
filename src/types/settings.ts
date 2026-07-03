@@ -33,6 +33,7 @@ export type AppBehaviorSettings = {
   showWorkoutTips: boolean;
   showCompletionCelebration: boolean;
   showExerciseAnimations: boolean;
+  showAchievementCelebrations: boolean;
   enableWeightTracking: boolean;
   enableRpeTracking: boolean;
   showProgressiveOverloadSuggestions: boolean;

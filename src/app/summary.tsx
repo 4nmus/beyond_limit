@@ -1,5 +1,5 @@
 import { type Href, router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -7,8 +7,16 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAppSettings } from '@/hooks/use-app-settings';
+import { getStoredAchievementUnlocks, saveAchievementUnlocks } from '@/storage/achievementStorage';
+import { getUserProfile } from '@/storage/userProfileStorage';
 import { getWorkoutHistory } from '@/storage/workoutHistoryStorage';
+import { Achievement } from '@/types/achievements';
 import { CompletedWorkoutSession } from '@/types/history';
+import {
+  calculateAchievementProgress,
+  getRecentlyUnlockedAchievements,
+  mergeUnlockedAchievements,
+} from '@/utils/achievements';
 import { formatDateTime, formatDuration } from '@/utils/formatters';
 import { getProgressiveOverloadSuggestions } from '@/utils/progressiveOverload';
 import { normalizeCompletedSession } from '@/utils/strengthTraining';
@@ -18,12 +26,56 @@ export default function WorkoutSummaryScreen() {
   const params = useLocalSearchParams<{
     session?: string;
   }>();
-  const session = parseSession(params.session);
+  const session = useMemo(() => parseSession(params.session), [params.session]);
   const [history, setHistory] = useState<CompletedWorkoutSession[]>([]);
+  const [recentAchievements, setRecentAchievements] = useState<Achievement[]>([]);
 
   useEffect(() => {
     getWorkoutHistory().then(setHistory);
   }, []);
+
+  useEffect(() => {
+    if (!session) {
+      return;
+    }
+
+    let isMounted = true;
+
+    async function updateAchievements() {
+      const [nextHistory, storedUnlocks, profile] = await Promise.all([
+        getWorkoutHistory(),
+        getStoredAchievementUnlocks(),
+        getUserProfile(),
+      ]);
+      const previousHistory = nextHistory.filter((item) => item.id !== session?.id);
+      const previousAchievements = calculateAchievementProgress({
+        history: previousHistory,
+        previousUnlocks: storedUnlocks,
+        profile,
+        settings,
+      });
+      const calculatedAchievements = calculateAchievementProgress({
+        history: nextHistory,
+        previousUnlocks: storedUnlocks,
+        profile,
+        settings,
+      });
+      const unlockedNow = getRecentlyUnlockedAchievements(previousAchievements, calculatedAchievements);
+      const mergedUnlocks = mergeUnlockedAchievements(storedUnlocks, calculatedAchievements);
+
+      await saveAchievementUnlocks(mergedUnlocks);
+
+      if (isMounted) {
+        setRecentAchievements(unlockedNow);
+      }
+    }
+
+    updateAchievements();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [session, settings]);
 
   const suggestions =
     session && settings.app.showProgressiveOverloadSuggestions
@@ -76,6 +128,37 @@ export default function WorkoutSummaryScreen() {
               />
               <SummaryRow label="Completed" value={formatDateTime(session.completedAt)} />
             </ThemedView>
+
+            {settings.app.showAchievementCelebrations && recentAchievements.length > 0 ? (
+              <ThemedView style={styles.achievementCard}>
+                <ThemedText type="smallBold" style={styles.achievementEyebrow}>
+                  {recentAchievements.length === 1
+                    ? 'Achievement unlocked'
+                    : `${recentAchievements.length} achievements unlocked`}
+                </ThemedText>
+                {recentAchievements.slice(0, 3).map((achievement) => (
+                  <View key={achievement.id} style={styles.achievementItem}>
+                    <ThemedText type="smallBold" style={styles.achievementTitle}>
+                      {achievement.title}
+                    </ThemedText>
+                    <ThemedText type="small" style={styles.achievementCopy}>
+                      {achievement.description}
+                    </ThemedText>
+                  </View>
+                ))}
+                <View style={styles.achievementActions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="View achievements"
+                    onPress={() => router.push('/achievements' as Href)}
+                    style={({ pressed }) => [styles.achievementButton, pressed && styles.pressed]}>
+                    <ThemedText type="smallBold" style={styles.achievementButtonText}>
+                      View achievements
+                    </ThemedText>
+                  </Pressable>
+                </View>
+              </ThemedView>
+            ) : null}
 
             {session.personalRecordsDetected?.length ? (
               <ThemedView type="backgroundElement" style={styles.summaryCard}>
@@ -242,6 +325,40 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     padding: Spacing.three,
     gap: Spacing.three,
+  },
+  achievementCard: {
+    borderRadius: 8,
+    backgroundColor: '#111827',
+    padding: Spacing.three,
+    gap: Spacing.three,
+  },
+  achievementEyebrow: {
+    color: '#93C5FD',
+    textTransform: 'uppercase',
+  },
+  achievementItem: {
+    gap: Spacing.one,
+  },
+  achievementTitle: {
+    color: '#FFFFFF',
+  },
+  achievementCopy: {
+    color: '#D1D5DB',
+  },
+  achievementActions: {
+    flexDirection: 'row',
+  },
+  achievementButton: {
+    minHeight: 44,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#93C5FD',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.three,
+  },
+  achievementButtonText: {
+    color: '#FFFFFF',
   },
   summaryRow: {
     gap: Spacing.one,

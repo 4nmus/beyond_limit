@@ -8,18 +8,28 @@ import { ThemedView } from '@/components/themed-view';
 import { WorkoutCard } from '@/components/workout-card';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { workoutTemplates } from '@/data/workoutTemplates';
+import { useAppSettings } from '@/hooks/use-app-settings';
+import { getStoredAchievementUnlocks, saveAchievementUnlocks } from '@/storage/achievementStorage';
 import { getUserProfile } from '@/storage/userProfileStorage';
 import { getWorkoutHistory } from '@/storage/workoutHistoryStorage';
+import { Achievement } from '@/types/achievements';
 import { CompletedWorkoutSession } from '@/types/history';
 import { UserProfile } from '@/types/userProfile';
+import {
+  calculateAchievementProgress,
+  getAchievementSummary,
+  mergeUnlockedAchievements,
+} from '@/utils/achievements';
 import { formatDateTime, formatDuration, formatNumber } from '@/utils/formatters';
 import { goalLabels } from '@/utils/profileLabels';
 import { getTemplateRecommendationLabels, recommendWorkout } from '@/utils/recommendWorkout';
 import { calculateWorkoutStats } from '@/utils/stats';
 
 export default function HomeScreen() {
+  const { settings } = useAppSettings();
   const [history, setHistory] = useState<CompletedWorkoutSession[]>([]);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [nextMilestone, setNextMilestone] = useState<Achievement | undefined>();
   const stats = calculateWorkoutStats(history);
   const recentWorkout = history[0];
   const recommendation = recommendWorkout({ history, profile, templates: workoutTemplates });
@@ -28,11 +38,30 @@ export default function HomeScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      Promise.all([getWorkoutHistory(), getUserProfile()]).then(([nextHistory, nextProfile]) => {
-        setHistory(nextHistory);
-        setProfile(nextProfile);
-      });
-    }, []),
+      Promise.all([getWorkoutHistory(), getUserProfile(), getStoredAchievementUnlocks()]).then(
+        async ([nextHistory, nextProfile, storedUnlocks]) => {
+          const calculatedAchievements = calculateAchievementProgress({
+            history: nextHistory,
+            previousUnlocks: storedUnlocks,
+            profile: nextProfile,
+            settings,
+          });
+          const mergedUnlocks = mergeUnlockedAchievements(storedUnlocks, calculatedAchievements);
+          const mergedAchievements = calculateAchievementProgress({
+            history: nextHistory,
+            previousUnlocks: mergedUnlocks,
+            profile: nextProfile,
+            settings,
+          });
+
+          await saveAchievementUnlocks(mergedUnlocks);
+
+          setHistory(nextHistory);
+          setProfile(nextProfile);
+          setNextMilestone(getAchievementSummary(mergedAchievements).nextAchievement);
+        },
+      );
+    }, [settings]),
   );
 
   return (
@@ -100,6 +129,32 @@ export default function HomeScreen() {
                 </ThemedText>
               </ThemedView>
             </View>
+
+            {nextMilestone ? (
+              <View style={styles.section}>
+                <ThemedText type="smallBold" style={styles.sectionTitle}>
+                  Next milestone
+                </ThemedText>
+                <ThemedView type="backgroundElement" style={styles.milestoneCard}>
+                  <View style={styles.dashboardHeader}>
+                    <View style={styles.dashboardTitle}>
+                      <ThemedText type="smallBold">{nextMilestone.title}</ThemedText>
+                      <ThemedText type="small" themeColor="textSecondary">
+                        {nextMilestone.description}
+                      </ThemedText>
+                    </View>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="View achievements"
+                      onPress={() => router.push('/achievements' as Href)}
+                      style={({ pressed }) => [styles.secondaryCompactButton, pressed && styles.pressed]}>
+                      <ThemedText type="smallBold">View</ThemedText>
+                    </Pressable>
+                  </View>
+                  <MilestoneProgress achievement={nextMilestone} />
+                </ThemedView>
+              </View>
+            ) : null}
 
             <View style={styles.section}>
               <ThemedText type="smallBold" style={styles.sectionTitle}>
@@ -214,6 +269,24 @@ function DashboardMetric({ label, value }: { label: string; value: string }) {
   );
 }
 
+function MilestoneProgress({ achievement }: { achievement: Achievement }) {
+  const progressRatio =
+    achievement.progressTarget === 0
+      ? 0
+      : Math.min(1, achievement.progressCurrent / achievement.progressTarget);
+
+  return (
+    <View style={styles.milestoneProgress}>
+      <View style={styles.progressTrack}>
+        <View style={[styles.progressFill, { width: `${Math.round(progressRatio * 100)}%` }]} />
+      </View>
+      <ThemedText type="small" themeColor="textSecondary">
+        {Math.floor(achievement.progressCurrent)} / {achievement.progressTarget}
+      </ThemedText>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
@@ -295,6 +368,25 @@ const styles = StyleSheet.create({
     padding: Spacing.three,
     gap: Spacing.three,
   },
+  milestoneCard: {
+    borderRadius: 8,
+    padding: Spacing.three,
+    gap: Spacing.three,
+  },
+  milestoneProgress: {
+    gap: Spacing.one,
+  },
+  progressTrack: {
+    height: 6,
+    borderRadius: 999,
+    overflow: 'hidden',
+    backgroundColor: '#374151',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 999,
+    backgroundColor: '#3C87F7',
+  },
   recentHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -320,6 +412,15 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   secondaryButton: {
+    minHeight: 44,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#9CA3AF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.three,
+  },
+  secondaryCompactButton: {
     minHeight: 44,
     borderRadius: 8,
     borderWidth: 1,
